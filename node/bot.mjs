@@ -20,8 +20,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  LONG_BASKET, marketScore, realizedVolPct, riskGuard,
-  symbolSignal, targetBook, trancheDelta,
+  ALL_SYMBOLS, fillPacing, marketScore, realizedVolPct, rebalanceBand, riskGuard,
+  inTradeWindow, sessionRamp, signalWeightedBasket, symbolSignal, targetBook, trancheDelta,
 } from './strategy.mjs';
 
 const API = (process.env.PREDICTED_API_URL || 'https://api.predicted.gg').replace(/\/+$/, '');
@@ -30,7 +30,8 @@ const COMMIT8 = (process.env.RACE_COMMIT8 || '').toLowerCase();
 const STATE_FILE = process.env.STATE_FILE || '.sunda-state.json';
 const DRY_RUN = process.env.DRY_RUN === '1';
 const FORCE_FLATTEN = process.env.FORCE_FLATTEN === '1';
-const MIN_NOTIONAL = 650; // dollars; below this a tranche is not worth a fill
+// Minimum tranche size comes from fillPacing(): $650 normally, lower only
+// when the afternoon fill gate needs completing real rebalances.
 
 if (!KEY) throw new Error('CT_API_KEY is required');
 if (!/^[0-9a-f]{8}$/.test(COMMIT8)) throw new Error('RACE_COMMIT8 must be 8 hex chars');
@@ -143,10 +144,18 @@ async function tick() {
   let targets = new Map();
   let score = null;
   let book = null;
+  const monitoringOnly = !inTradeWindow(ny) && !FORCE_FLATTEN && !flattenWindow && !guard.hardStop;
+  if (monitoringOnly) {
+    console.log(`equity=$${equity.toFixed(2)} monitoring only (outside trade windows)`
+      + ` dd=${(guard.drawdown * 100).toFixed(3)}% day=${(guard.dayReturn * 100).toFixed(3)}% fills=${state.fills}`);
+    state.log.push({ at: new Date().toISOString(), equity, score: null, side: 'monitor', fills: state.fills, counter: state.counter });
+    saveState(state);
+    return;
+  }
   if (!FORCE_FLATTEN && !flattenWindow && !guard.hardStop && !state.stopped) {
     const signals = {};
     let spyVol = null;
-    for (const [symbol] of LONG_BASKET) {
+    for (const symbol of ALL_SYMBOLS) {
       try {
         const { bars, previousClose } = await fetchBars(symbol);
         signals[symbol] = symbolSignal(bars, previousClose);
@@ -158,8 +167,9 @@ async function tick() {
     }
     score = marketScore(signals);
     book = targetBook(score, spyVol);
-    const gross = book.gross * guard.multiplier;
-    for (const [symbol, weight] of book.basket) {
+    const gross = book.gross * guard.multiplier * sessionRamp(ny);
+    const basket = signalWeightedBasket(book.basket, signals);
+    for (const [symbol, weight] of basket) {
       targets.set(symbol, equity * gross * weight);
     }
     console.log(`equity=$${equity.toFixed(2)} score=${score.toFixed(3)} side=${book.side}`
@@ -179,8 +189,9 @@ async function tick() {
     const currentValue = pos.value ?? (pos.mark != null ? pos.qty * pos.mark : 0);
     const targetValue = targets.get(symbol) || 0;
     const flattening = targetValue === 0;
-    const delta = flattening ? -currentValue : trancheDelta(currentValue, targetValue);
-    if (Math.abs(delta) < MIN_NOTIONAL && !flattening) continue;
+    const pacing = fillPacing(state.fills, ny);
+    const delta = flattening ? -currentValue : trancheDelta(currentValue, targetValue, pacing.fraction);
+    if (!flattening && Math.abs(targetValue - currentValue) < rebalanceBand(equity, pacing)) continue;
     if (delta > 0) {
       await placeOrder(state, { symbol, side: 'buy', type: 'market', notional: delta.toFixed(2) });
     } else if (pos.qty > 0 && currentValue > 0) {

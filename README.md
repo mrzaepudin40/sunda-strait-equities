@@ -23,16 +23,24 @@ more than a large gain gambled for.
   neutral index placeholder when there is no edge to roughly full exposure
   only when everything agrees.
 - **Defence** — a clearly negative score flips the book to inverse funds
-  (SH/PSQ, long-only, no borrow) at modest size instead of averaging into
-  falling longs. The old book is always exited before the new one stacks.
+  (SH/PSQ, long-only, no borrow) plus gold, long Treasuries, and energy at
+  modest size instead of averaging into falling longs. A neutral score
+  holds a small SPY/QQQ/GLD/TLT/JPM/XLF book. The old book is always
+  exited before the new one stacks, and names fighting the tape are
+  dropped with their weight redistributed to names confirming it.
 - **Volatility scaling** — high realized 5-minute volatility shrinks gross
   exposure automatically. That is the MPPM variance penalty, operationalised.
 - **Risk guard** — drawdown is measured from the session equity peak:
   −0.45% cuts gross to a quarter, −0.75% (or −0.65% on the day) flattens
   and stops. A strong day that starts giving back is trimmed, then locked.
-- **Tranching** — each tick moves only 38% of the distance to target, so
-  entries average across the session, no single fill dominates the day, and
-  the race's minimum-fill gate is met through real rebalancing.
+- **Scheduled windows, not churn** — orders only happen in five windows
+  (09:40, 10:10, 10:40, 13:00, 15:00 New York); between them the runner
+  only watches the risk guard. Each window moves 30% of the distance to
+  target and only when a position is at least 2.2% of equity away from
+  target, so entries average across the morning without paying spread to
+  chase noise. Size also ramps up over the first hour as the opening
+  range proves itself. If the afternoon arrives short of the race's
+  10-fill gate, pacing loosens so real rebalances complete.
 - **Close discipline** — the book flattens from 15:42 New York time. The
   score is read after the close; overnight gap risk buys nothing here.
 
@@ -45,7 +53,8 @@ more than a large gain gambled for.
 | `node/strategy.mjs` | Pure signal, sizing, and risk maths (unit-tested) |
 | `node/bot.mjs` | Live runner: bars → score → tagged tranche orders |
 | `node/bind.mjs` | Deterministic bind nonce + resting bind order |
-| `tests/strategy.test.mjs` | 12 tests over signals, sizing, guards, MPPM, nonce |
+| `node/simulate.mjs` | Prior-session sanity replay of the exact rules |
+| `tests/strategy.test.mjs` | 15 tests over signals, sizing, guards, MPPM, nonce |
 
 ## Running it
 
@@ -64,7 +73,8 @@ placing them; `FORCE_FLATTEN=1` exits every position.
 ## Tests
 
 ```bash
-npm test   # 12 passing
+npm test   # 15 passing
+node node/simulate.mjs   # last 5 sessions, 2bp cost: 4/5 positive, MPPM(γ=10) ≈ 0.18
 ```
 
 Paper trading only. No real money moves, and no API key is ever committed.

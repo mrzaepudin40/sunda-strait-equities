@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  marketScore, mppmGamma10, riskGuard, symbolSignal, targetBook, trancheDelta,
+  fillPacing, marketScore, mppmGamma10, riskGuard, sessionRamp,
+  signalWeightedBasket, symbolSignal, targetBook, trancheDelta,
 } from '../node/strategy.mjs';
 import { base32Lower, bindNonce } from '../node/bind.mjs';
 
@@ -31,7 +32,7 @@ test('market score needs breadth, not one name', () => {
 test('strong agreement earns size, capped near full exposure', () => {
   const book = targetBook(1, 0.04);
   assert.equal(book.side, 'long');
-  assert.ok(book.gross > 0.8 && book.gross <= 1.05);
+  assert.ok(book.gross > 0.9 && book.gross <= 1.25);
   const weights = book.basket.reduce((a, [, w]) => a + w, 0);
   assert.ok(Math.abs(weights - 1) < 1e-9);
 });
@@ -39,14 +40,14 @@ test('strong agreement earns size, capped near full exposure', () => {
 test('clear downtrend flips to the defensive inverse book', () => {
   const book = targetBook(-0.8, 0.04);
   assert.equal(book.side, 'defensive');
-  assert.deepEqual(book.basket.map(([s]) => s), ['SH', 'PSQ']);
-  assert.ok(book.gross <= 0.55);
+  assert.deepEqual(book.basket.map(([s]) => s), ['SH', 'PSQ', 'GLD', 'TLT', 'XLE']);
+  assert.ok(book.gross <= 0.72);
 });
 
 test('no edge keeps a small neutral book', () => {
   const book = targetBook(0, 0.05);
   assert.equal(book.side, 'neutral');
-  assert.ok(book.gross < 0.25);
+  assert.ok(book.gross < 0.45);
 });
 
 test('high volatility shrinks gross exposure', () => {
@@ -68,7 +69,7 @@ test('profit lock trims after a strong day gives some back', () => {
 });
 
 test('tranches move a fraction of the distance', () => {
-  assert.equal(trancheDelta(0, 10000, 0.38), 3800);
+  assert.equal(trancheDelta(0, 10000, 0.30), 3000);
   assert.ok(trancheDelta(9000, 10000) < trancheDelta(0, 10000));
 });
 
@@ -86,4 +87,26 @@ test('bind nonce matches the required shape and is deterministic', () => {
   assert.equal(nonce, bindNonce('predicted-stocks-race-01', 'acct-1', 'agt_example'));
   assert.notEqual(nonce, bindNonce('predicted-stocks-race-01', 'acct-1', 'agt_other'));
   assert.equal(base32Lower(Buffer.from('f')), 'my');
+});
+
+test('signal weighting drops names fighting the tape and renormalizes', () => {
+  const basket = signalWeightedBasket(
+    [['SPY', 0.5], ['NVDA', 0.25], ['JPM', 0.25]],
+    { SPY: 0.5, NVDA: 0.8, JPM: -0.9 },
+  );
+  assert.deepEqual(basket.map(([s]) => s), ['SPY', 'NVDA']);
+  assert.ok(Math.abs(basket.reduce((a, [, w]) => a + w, 0) - 1) < 1e-9);
+  assert.ok(basket[1][1] > 0.25);
+});
+
+test('opening ramp earns size as the session proves itself', () => {
+  assert.equal(sessionRamp(9 * 60), 0);
+  assert.ok(sessionRamp(9 * 60 + 35) < sessionRamp(10 * 60));
+  assert.equal(sessionRamp(11 * 60), 1);
+});
+
+test('fill pacing only loosens when the gate is at risk', () => {
+  assert.equal(fillPacing(12, 15 * 60).minNotional, 900);
+  assert.ok(fillPacing(4, 14 * 60 + 30).minNotional < 900);
+  assert.ok(fillPacing(4, 14 * 60 + 30).fraction > fillPacing(12, 10 * 60).fraction);
 });

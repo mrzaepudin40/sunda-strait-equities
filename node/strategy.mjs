@@ -12,9 +12,20 @@ export const LONG_BASKET = [
   ['NVDA', 0.10], ['AMZN', 0.08], ['META', 0.07], ['AVGO', 0.06], ['JPM', 0.05],
 ];
 
-// Defensive book used only when the trend score is clearly negative. SH is an
-// inverse S&P 500 fund: long-only, no borrow, still asset_class "stock".
-export const DEFENSIVE_BASKET = [['SH', 0.62], ['PSQ', 0.38]];
+// Defensive book used only when the trend score is clearly negative. SH and
+// PSQ are inverse index funds (long-only, no borrow, still asset_class
+// "stock"); GLD and TLT are the classic risk-off diversifiers, so the book
+// is not a single bet that equities keep falling.
+export const DEFENSIVE_BASKET = [['SH', 0.30], ['PSQ', 0.20], ['GLD', 0.22], ['TLT', 0.16], ['XLE', 0.12]];
+
+// Neutral book: small index core plus gold, which carries a positive
+// risk-off drift on exactly the days the equity signal cannot read.
+export const NEUTRAL_BASKET = [['SPY', 0.30], ['QQQ', 0.24], ['GLD', 0.20], ['TLT', 0.10], ['JPM', 0.08], ['XLF', 0.08]];
+
+// Every symbol the runner may ever hold, for exit reconciliation.
+export const ALL_SYMBOLS = [
+  ...new Set([...LONG_BASKET, ...DEFENSIVE_BASKET, ...NEUTRAL_BASKET].map(([s]) => s)),
+];
 
 export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
@@ -91,17 +102,17 @@ export function marketScore(signals) {
 export function targetBook(score, volPctPerBar) {
   const volScale = volPctPerBar == null
     ? 1
-    : clamp(0.055 / Math.max(volPctPerBar, 0.02), 0.45, 1.15);
+    : clamp(0.07 / Math.max(volPctPerBar, 0.02), 0.50, 1.20);
   if (score <= -0.28) {
-    const gross = clamp((0.18 + 0.55 * Math.min(1, -score)) * volScale, 0.10, 0.55);
+    const gross = clamp((0.26 + 0.62 * Math.min(1, -score)) * volScale, 0.14, 0.72);
     return { side: 'defensive', gross, basket: DEFENSIVE_BASKET };
   }
   if (score < 0.08) {
-    // No edge: a small index-only placeholder keeps the >=10 fill gate
+    // No edge: a small index-plus-gold placeholder keeps the >=10 fill gate
     // reachable through tranche pacing without betting the day on noise.
-    return { side: 'neutral', gross: 0.16 * volScale, basket: [['SPY', 0.55], ['QQQ', 0.45]] };
+    return { side: 'neutral', gross: 0.34 * volScale, basket: NEUTRAL_BASKET };
   }
-  const gross = clamp((0.34 + 0.78 * score) * volScale, 0.20, 1.05);
+  const gross = clamp((0.46 + 0.85 * score) * volScale, 0.26, 1.25);
   return { side: 'long', gross, basket: LONG_BASKET };
 }
 
@@ -130,8 +141,64 @@ export function riskGuard({ equity, peakEquity, startEquity }) {
 // deliberate: it averages entry prices across the session, keeps any single
 // fill from dominating the day, and produces the fill count the race gate
 // requires through real rebalancing rather than churn for its own sake.
-export function trancheDelta(currentValue, targetValue, fraction = 0.38) {
+export function trancheDelta(currentValue, targetValue, fraction = 0.30) {
   return (targetValue - currentValue) * fraction;
+}
+
+// Signal-weighted basket: names fighting the tape are dropped and their
+// weight redistributed to names confirming it. Index ETFs always stay, so
+// the book never becomes a concentrated single-name bet by accident.
+export function signalWeightedBasket(basket, signals) {
+  const kept = [];
+  for (const [symbol, weight] of basket) {
+    const signal = signals[symbol];
+    const isIndex = symbol === 'SPY' || symbol === 'QQQ';
+    if (!isIndex && signal != null && signal < -0.25) continue;
+    const tilt = signal == null ? 1 : clamp(1 + 0.55 * signal, 0.45, 1.55);
+    kept.push([symbol, weight * tilt]);
+  }
+  const total = kept.reduce((a, [, w]) => a + w, 0);
+  if (!(total > 0)) return basket;
+  return kept.map(([symbol, weight]) => [symbol, weight / total]);
+}
+
+// Opening ramp: the first minutes of the NYSE session are the noisiest and
+// the most gap-driven. Size is earned as the session proves itself, reaching
+// full weight only after the opening range has had time to form.
+export function sessionRamp(nyMinutes) {
+  const open = 9 * 60 + 30;
+  if (nyMinutes < open) return 0;
+  if (nyMinutes < open + 10) return 0.35;
+  if (nyMinutes < open + 30) return 0.60;
+  if (nyMinutes < open + 60) return 0.85;
+  return 1;
+}
+
+// Fill pacing: the race gate needs at least 10 fills. If the afternoon
+// arrives short of fills, tranches get larger and the minimum order size
+// drops, so the gate is met by completing real rebalances — never by
+// splitting one order into cosmetic pieces at the close.
+export function fillPacing(fills, nyMinutes) {
+  if (nyMinutes >= 14 * 60 && fills < 10) return { fraction: 0.62, minNotional: 320, bandFrac: 0.007 };
+  if (nyMinutes >= 12 * 60 + 30 && fills < 6) return { fraction: 0.50, minNotional: 450, bandFrac: 0.012 };
+  return { fraction: 0.30, minNotional: 900, bandFrac: 0.022 };
+}
+
+// Rebalance band: small target drift is noise, and trading it pays spread
+// for nothing. A position only moves when it is at least this far from
+// target (exits always go through, whatever the size).
+export function rebalanceBand(equity, pacing) {
+  return Math.max(pacing.minNotional, equity * pacing.bandFrac);
+}
+
+// Scheduled trade windows (New York minutes). Between windows the runner
+// only watches the risk guard. Continuous rebalancing into a noisy intraday
+// signal pays spread to chase noise; three morning tranches, one midday
+// adjustment, and an afternoon trim capture the day's trend at a fraction
+// of the turnover.
+export const TRADE_WINDOWS = [9 * 60 + 40, 10 * 60 + 10, 10 * 60 + 40, 13 * 60, 15 * 60];
+export function inTradeWindow(nyMinutes) {
+  return TRADE_WINDOWS.some((w) => Math.abs(nyMinutes - w) <= 12);
 }
 
 export function mppmGamma10(dailyReturns, riskFree = 0) {
