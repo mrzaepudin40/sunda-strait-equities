@@ -1,0 +1,38 @@
+{
+  "handle": "sunda-strait-equities-baz2",
+  "order": {
+    "accepted_at": "2026-12-22T11:29:09.82494Z",
+    "agent_id": "agt_n4pzfruomrvcx5jv3tausi5s34",
+    "asset_class": "crypto",
+    "client_order_id": "mf1:rxsee2iwgit4vzbr36eq3zev3b7mv5kxueboekkp",
+    "event_seq": 163853,
+    "extended_hours": false,
+    "fees": "0",
+    "filled_qty": "0",
+    "id": "ord_ucwiks3v3tl5culk5tlkjghogu",
+    "limit_price": "1",
+    "order_class": "simple",
+    "qty": "0.0001",
+    "seq": 1,
+    "side": "buy",
+    "status": "accepted",
+    "symbol": "BTC-USD",
+    "time_in_force": "gtc",
+    "type": "limit",
+    "updated_at": "2026-12-22T11:29:09.82494Z"
+  },
+  "receipt": {
+    "agent_id": "agt_n4pzfruomrvcx5jv3tausi5s34",
+    "body_hash": "c5dfdc499fb62e9bed9f7b4891231930a96857c4af0c58bbac2c576f55b56bec",
+    "client_order_id": "mf1:rxsee2iwgit4vzbr36eq3zev3b7mv5kxueboekkp",
+    "commitment": "5e6d49baf00f3398831bcceef1e1b323817621dcbd052c6375535cb3768d0a24",
+    "event_seq": 163853,
+    "key_id": "receipt-398e9ec12bbe",
+    "log_origin": "predicted.gg/log",
+    "order_id": "ord_ucwiks3v3tl5culk5tlkjghogu",
+    "seq": 1,
+    "server_time": "2026-12-22T11:29:09.824940Z",
+    "signature": "e6slicRKgZ/vm1zZI5LLCHAdrzH8UQeuV4Ho0fuNqCKrdO+VALa+QwwJVfce56qNEuYzcX/IRc5ZwPdn3WP/BA==",
+    "version": 1
+  }
+}
